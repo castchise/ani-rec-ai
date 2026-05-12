@@ -1,5 +1,3 @@
-// packages/types/src/index.ts
-
 export interface Anime {
   id: number; // MAL anime ID
   title: string;
@@ -29,8 +27,8 @@ export type WatchStatus =
 
 export interface UserAnimeEntry {
   animeId: number;
-  animeTitle?: string | null; // populated by MalClient; used to upsert anime stubs
-  score: number | null; // 0 = no score, 1–10 = rated
+  animeTitle?: string | null;
+  score: number | null;
   status: WatchStatus;
   updatedAt: string;
 }
@@ -63,4 +61,37 @@ export interface RecommendationFilters {
   maxEpisodes?: number;
   studios?: string[];
   yearRange?: [number, number];
+}
+
+/**
+ * A single anime from the user's own list that semantically influenced
+ * a given recommendation. Similarity is measured as cosine similarity
+ * between the seed's embedding and the recommended anime's embedding.
+ *
+ * Sentiment thresholds:
+ *   liked    — userScore >= 7
+ *   disliked — userScore <= 4
+ *   neutral  — 5 or 6 (included only when includeNeutralSeeds is true in config)
+ */
+export interface SeedAnime {
+  animeId: number;
+  title: string;
+  userScore: number;
+  sentiment: "liked" | "disliked" | "neutral";
+  embeddingSimilarity: number;
+}
+
+/**
+ * Declarative explanation of why a specific anime was recommended.
+ *
+ * seeds          — top N anime from the user's history closest to this
+ *                  recommendation in embedding space, sorted by similarity desc.
+ * dominantSignal — which scoring signal contributed most to the final score.
+ * cfInfluence    — whether collaborative filtering had any meaningful contribution
+ *                  (i.e. at least one CF neighbour rated this anime).
+ */
+export interface RecommendationExplain {
+  seeds: SeedAnime[];
+  dominantSignal: "embedding" | "collaborative" | "popularity_fallback";
+  cfInfluence: boolean;
 }

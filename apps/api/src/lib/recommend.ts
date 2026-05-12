@@ -1,6 +1,4 @@
 /**
- * recommend.ts — Hybrid recommendation pipeline.
- *
  * Pipeline for a single user request:
  *
  *   1. Load the user's scored anime from DB.
@@ -23,9 +21,12 @@ import {
   eq,
   inArray,
 } from "@ani-rec-ai/db";
-import { NomicClient } from "@ani-rec-ai/api-clients";
-import type { RecommendationFilters } from "@ani-rec-ai/types";
-import { getCFScores, loadUserRatings } from "./cf";
+import type {
+  RecommendationFilters,
+  RecommendationExplain,
+  SeedAnime,
+} from "@ani-rec-ai/types";
+import { getCFScores } from "./cf";
 
 // Weight given to embedding similarity vs CF score in the final blend.
 const EMBEDDING_WEIGHT = 0.4;
@@ -33,10 +34,6 @@ const CF_WEIGHT = 0.6;
 
 // Number of pgvector ANN candidates to fetch before filtering/re-ranking.
 const ANN_CANDIDATES = 200;
-
-// ---------------------------------------------------------------------------
-// Types
-// ---------------------------------------------------------------------------
 
 export interface RecommendationEntry {
   animeId: number;
@@ -56,6 +53,13 @@ export interface RecommendationEntry {
     cf: number; // CF predicted score normalised (0-1)
     final: number; // blended score used for ranking
   };
+  /**
+   * Declarative explanation of why this anime was recommended.
+   * Populated when seeds are available (i.e. the user has rated anime
+   * whose embeddings exist in the DB). May be absent on the popularity
+   * fallback path.
+   */
+  explain?: RecommendationExplain;
 }
 
 export interface RecommendResult {
@@ -69,10 +73,6 @@ export interface RecommendResult {
     strategy: "hybrid" | "embedding_only" | "popularity_fallback";
   };
 }
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
 
 /** Element-wise weighted sum of multiple vectors. */
 function weightedAverageVectors(
@@ -97,10 +97,6 @@ function weightedAverageVectors(
   const mag = Math.sqrt(out.reduce((s, v) => s + v * v, 0));
   return mag > 0 ? out.map((v) => v / mag) : out;
 }
-
-// ---------------------------------------------------------------------------
-// Main export
-// ---------------------------------------------------------------------------
 
 export async function getRecommendations(
   malUsername: string,
@@ -272,7 +268,7 @@ export async function getRecommendations(
       .select()
       .from(anime)
       .where(sql`${anime.popularity} IS NOT NULL ${excludeIds}`)
-      .orderBy(sql`${anime.popularity} ASC`) // lower popularity rank = more popular on MAL
+      .orderBy(sql`${anime.popularity} ASC`)
       .limit(ANN_CANDIDATES);
 
     const existing = new Set(candidateRows.map((r) => r.id));
@@ -341,18 +337,22 @@ export async function getRecommendations(
     const embScore = r.embScore;
     const cfScore = cfScores.get(r.id) ?? 0;
 
-    // If we have both signals, blend. If only embedding, use that.
-    // If neither (popularity fallback), use a small constant to keep ordering stable.
     let final: number;
     if (cfNeighboursFound) {
       final = EMBEDDING_WEIGHT * embScore + CF_WEIGHT * cfScore;
     } else if (embScore > 0) {
       final = embScore;
     } else {
-      // Popularity fallback: normalise inverse rank to [0, 0.5]
       const pop = r.popularity ?? 9999;
       final = Math.max(0, 0.5 - pop / 20_000);
     }
+
+    const dominantSignal: RecommendationExplain["dominantSignal"] =
+      strategy === "popularity_fallback"
+        ? "popularity_fallback"
+        : cfNeighboursFound && cfScore > embScore
+          ? "collaborative"
+          : "embedding";
 
     return {
       animeId: r.id,
@@ -372,6 +372,11 @@ export async function getRecommendations(
         cf: Math.round(cfScore * 1_000) / 1_000,
         final: Math.round(final * 1_000) / 1_000,
       },
+      explain: {
+        seeds: [],
+        dominantSignal,
+        cfInfluence: cfNeighboursFound && cfScore > 0,
+      } satisfies RecommendationExplain,
     } satisfies RecommendationEntry;
   });
 
