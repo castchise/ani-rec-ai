@@ -21,12 +21,13 @@ import {
   eq,
   inArray,
 } from "@ani-rec-ai/db";
+import { NomicClient } from "@ani-rec-ai/api-clients";
 import type {
   RecommendationFilters,
   RecommendationExplain,
   SeedAnime,
 } from "@ani-rec-ai/types";
-import { getCFScores } from "./cf";
+import { getCFScores, loadUserRatings } from "./cf";
 
 // Weight given to embedding similarity vs CF score in the final blend.
 const EMBEDDING_WEIGHT = 0.4;
@@ -34,6 +35,24 @@ const CF_WEIGHT = 0.6;
 
 // Number of pgvector ANN candidates to fetch before filtering/re-ranking.
 const ANN_CANDIDATES = 200;
+
+// Number of seed anime to include in each recommendation's explanation.
+const SEED_COUNT = 5;
+
+/**
+ * Embeddings for the user's top-rated anime, retained after taste vector
+ * construction so they can be used to explain individual recommendations.
+ *
+ * score is the raw 1–10 user score (not normalised), used to derive sentiment.
+ */
+type SeedEmbeddingMap = Map<
+  number,
+  { vec: number[]; score: number; title: string }
+>;
+
+// ---------------------------------------------------------------------------
+// Types
+// ---------------------------------------------------------------------------
 
 export interface RecommendationEntry {
   animeId: number;
@@ -74,6 +93,10 @@ export interface RecommendResult {
   };
 }
 
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
 /** Element-wise weighted sum of multiple vectors. */
 function weightedAverageVectors(
   pairs: Array<{ vec: number[]; weight: number }>,
@@ -96,6 +119,72 @@ function weightedAverageVectors(
   // L2-normalise so cosine similarity = dot product
   const mag = Math.sqrt(out.reduce((s, v) => s + v * v, 0));
   return mag > 0 ? out.map((v) => v / mag) : out;
+}
+
+/**
+ * Safely parses a pgvector embedding from whatever shape the DB driver
+ * returns it as. The typed Drizzle query builder returns number[], while
+ * db.execute() raw SQL returns the vector as a string "[0.1,0.2,...]".
+ */
+function parseEmbedding(raw: unknown): number[] | null {
+  if (raw === null || raw === undefined) return null;
+  if (Array.isArray(raw)) return raw as number[];
+  if (typeof raw === "string") {
+    try {
+      // pgvector wire format is "[d1,d2,...]" — valid JSON array
+      const parsed: unknown = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed as number[];
+    } catch {
+      // fallback: strip brackets and split manually
+      const stripped = raw.trim().slice(1, -1);
+      if (stripped.length === 0) return null;
+      return stripped.split(",").map(Number);
+    }
+  }
+  return null;
+}
+
+/**
+ * Dot product of two equal-length vectors.
+ * Because both the taste vector and stored embeddings are L2-normalised,
+ * dot product equals cosine similarity — no division needed.
+ */
+function dotProduct(a: number[], b: number[]): number {
+  let sum = 0;
+  const len = Math.min(a.length, b.length);
+  for (let i = 0; i < len; i++) sum += (a[i] ?? 0) * (b[i] ?? 0);
+  return sum;
+}
+
+/**
+ * For a given recommendation's embedding vector, find the top N anime from
+ * the user's rated history (seedMap) that are closest to it in embedding
+ * space. These become the declarative "because you liked/disliked X" seeds.
+ */
+function buildSeedExplanation(
+  candidateVec: number[],
+  seedMap: SeedEmbeddingMap,
+  maxSeeds: number,
+): SeedAnime[] {
+  const scored: SeedAnime[] = [];
+
+  for (const [animeId, seed] of seedMap) {
+    const similarity = dotProduct(candidateVec, seed.vec);
+    const sentiment: SeedAnime["sentiment"] =
+      seed.score >= 7 ? "liked" : seed.score <= 4 ? "disliked" : "neutral";
+
+    scored.push({
+      animeId,
+      title: seed.title,
+      userScore: seed.score,
+      sentiment,
+      embeddingSimilarity: Math.round(similarity * 1_000) / 1_000,
+    });
+  }
+
+  return scored
+    .sort((a, b) => b.embeddingSimilarity - a.embeddingSimilarity)
+    .slice(0, maxSeeds);
 }
 
 export async function getRecommendations(
@@ -158,11 +247,15 @@ export async function getRecommendations(
   let tasteVector: number[] | null = null;
   let embeddingsAvailable = 0;
 
+  // Retained after centroid construction to power per-recommendation explanations.
+  const seedEmbeddingMap: SeedEmbeddingMap = new Map();
+
   if (topRated.length > 0) {
     const topIds = topRated.map((r) => r.animeId);
     const embRows = await db
       .select({
         id: anime.id,
+        title: anime.title,
         embedding: anime.embedding,
         score: userAnimeList.score,
       })
@@ -176,12 +269,20 @@ export async function getRecommendations(
 
     embeddingsAvailable = embRows.length;
 
-    const pairs = embRows
-      .filter((r) => r.embedding !== null)
-      .map((r) => ({
-        vec: r.embedding as unknown as number[],
-        weight: (r.score ?? 5) / 10,
-      }));
+    const pairs: Array<{ vec: number[]; weight: number }> = [];
+
+    for (const r of embRows) {
+      const vec = parseEmbedding(r.embedding);
+      if (vec === null) continue;
+
+      pairs.push({ vec, weight: (r.score ?? 5) / 10 });
+
+      seedEmbeddingMap.set(r.id, {
+        vec,
+        score: r.score ?? 5,
+        title: r.title,
+      });
+    }
 
     tasteVector = weightedAverageVectors(pairs);
   }
@@ -204,6 +305,7 @@ export async function getRecommendations(
     status: string | null;
     imageUrl: string | null;
     embScore: number;
+    embedding: number[] | null;
   }> = [];
 
   if (tasteVector !== null) {
@@ -228,11 +330,13 @@ export async function getRecommendations(
       status: string | null;
       image_url: string | null;
       emb_score: number;
+      embedding: string | null;
     }>(sql`
       SELECT
         id, title, title_english, synopsis, genres, studios,
         episode_count, average_score, popularity, start_date, status, image_url,
-        1 - (embedding <=> ${vectorLiteral}::vector) AS emb_score
+        1 - (embedding <=> ${vectorLiteral}::vector) AS emb_score,
+        embedding::text AS embedding
       FROM anime
       WHERE embedding IS NOT NULL
         ${sql.raw(excludeIds)}
@@ -254,6 +358,7 @@ export async function getRecommendations(
       status: r.status,
       imageUrl: r.image_url,
       embScore: r.emb_score,
+      embedding: parseEmbedding(r.embedding),
     }));
   }
 
@@ -279,6 +384,7 @@ export async function getRecommendations(
           genres: r.genres ?? [],
           studios: r.studios ?? [],
           embScore: 0,
+          embedding: parseEmbedding(r.embedding),
         });
       }
     }
@@ -373,7 +479,10 @@ export async function getRecommendations(
         final: Math.round(final * 1_000) / 1_000,
       },
       explain: {
-        seeds: [],
+        seeds:
+          r.embedding !== null && seedEmbeddingMap.size > 0
+            ? buildSeedExplanation(r.embedding, seedEmbeddingMap, SEED_COUNT)
+            : [],
         dominantSignal,
         cfInfluence: cfNeighboursFound && cfScore > 0,
       } satisfies RecommendationExplain,
