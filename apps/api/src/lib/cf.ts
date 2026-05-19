@@ -3,25 +3,43 @@
  *
  * Algorithm:
  *   1. Load the target user's rated anime (normalised to 0-1).
- *   2. Find candidate users who share ≥ MIN_OVERLAP rated anime with the target.
+ *   2. Find candidate users who share ≥ minCfOverlap rated anime with the target.
  *   3. Compute cosine similarity between each candidate and the target.
  *   4. For every unrated anime, predict: Σ(sim_i * score_i) / Σ(|sim_i|)
  *      (weighted average of similar users' scores).
  *   5. Return a Map<animeId, predictedScore> in [0,1] range.
- *
- * Practical limits keep this fast without a dedicated ML service:
- *   MAX_CANDIDATE_USERS = 300  — cap the neighbourhood search
- *   K_NEAREST            = 50  — use only the top-K neighbours per prediction
- *   MIN_OVERLAP          = 3   — ignore users with < 3 shared titles
- *   MIN_SIMILARITY       = 0.1 — ignore weakly correlated users
  */
 
-import { db, userAnimeList, sql, inArray, and, gt, ne } from "@ani-rec-ai/db";
+import { db, userAnimeList, sql } from "@ani-rec-ai/db";
 
+/**
+ * Infrastructure ceiling on how many candidate users are loaded from the DB
+ * per request. Not exposed as a tuning knob — raising this beyond ~500 makes
+ * the neighbourhood SQL query and the in-memory cosine computation noticeably
+ * slower with diminishing quality returns.
+ */
 const MAX_CANDIDATE_USERS = 300;
-const K_NEAREST = 50;
-const MIN_OVERLAP = 3;
-const MIN_SIMILARITY = 0.1;
+
+// ---------------------------------------------------------------------------
+// Types
+// ---------------------------------------------------------------------------
+
+/**
+ * CF-specific subset of RecommendationConfig, accepted as an optional fourth
+ * argument to getCFScores. When omitted, values fall back to the same defaults
+ * as DEFAULT_RECOMMENDATION_CONFIG.
+ */
+interface CfConfig {
+  cfNeighbours: number;
+  minCfOverlap: number;
+  minCfSimilarity: number;
+}
+
+const DEFAULT_CF_CONFIG: CfConfig = {
+  cfNeighbours: 50,
+  minCfOverlap: 3,
+  minCfSimilarity: 0.1,
+};
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -71,7 +89,8 @@ function buildRatingMap(
  *
  * @param targetUserId   UUID of the user requesting recommendations.
  * @param targetRatings  Their rated anime as a normalised Map (id → 0-1 score).
- * @param candidateIds   Anime IDs to score (typically the pgvector top-200 results).
+ * @param candidateIds   Anime IDs to score (typically the pgvector top-N results).
+ * @param config         Optional CF tuning — merged with DEFAULT_CF_CONFIG.
  * @returns              Map<animeId, predictedScore> — only contains IDs for which
  *                       at least one similar user has a rating.
  */
@@ -79,17 +98,21 @@ export async function getCFScores(
   targetUserId: string,
   targetRatings: Map<number, number>,
   candidateIds: number[],
+  config?: Partial<CfConfig>,
 ): Promise<Map<number, number>> {
   if (targetRatings.size === 0 || candidateIds.length === 0) {
     return new Map();
   }
 
+  const { cfNeighbours, minCfOverlap, minCfSimilarity } = {
+    ...DEFAULT_CF_CONFIG,
+    ...config,
+  };
+
   const targetAnimeIds = [...targetRatings.keys()];
 
   // -------------------------------------------------------------------------
   // Step 1: Find candidate users who overlap with the target user's list.
-  // We use raw SQL here because drizzle's GROUP BY + HAVING isn't yet fully
-  // typed in the v1 beta.
   // -------------------------------------------------------------------------
   const candidateResult = await db.execute<{ userId: string }>(sql`
     SELECT user_id AS "userId"
@@ -98,7 +121,7 @@ export async function getCFScores(
       AND user_id != ${targetUserId}::uuid
       AND score > 0
     GROUP BY user_id
-    HAVING COUNT(*) >= ${MIN_OVERLAP}
+    HAVING COUNT(*) >= ${minCfOverlap}
     ORDER BY COUNT(*) DESC
     LIMIT ${MAX_CANDIDATE_USERS}
   `);
@@ -108,8 +131,6 @@ export async function getCFScores(
 
   // -------------------------------------------------------------------------
   // Step 2: Load ratings for candidate users.
-  // We need their ratings on BOTH the shared titles (for similarity) AND the
-  // candidate anime (for prediction), so we pull everything and filter in JS.
   // -------------------------------------------------------------------------
   const allNeeded = Array.from(new Set([...targetAnimeIds, ...candidateIds]));
 
@@ -137,21 +158,18 @@ export async function getCFScores(
     userMaps.get(row.userId)!.set(row.animeId, (row.score ?? 0) / 10);
   }
 
-  const neighbours: Array<{
-    sim: number;
-    ratings: Map<number, number>;
-  }> = [];
+  const neighbours: Array<{ sim: number; ratings: Map<number, number> }> = [];
 
   for (const [, ratings] of userMaps) {
     const sim = cosineSim(targetRatings, ratings);
-    if (sim >= MIN_SIMILARITY) {
+    if (sim >= minCfSimilarity) {
       neighbours.push({ sim, ratings });
     }
   }
 
   // Keep only the K-nearest neighbours
   neighbours.sort((a, b) => b.sim - a.sim);
-  const topK = neighbours.slice(0, K_NEAREST);
+  const topK = neighbours.slice(0, cfNeighbours);
 
   // -------------------------------------------------------------------------
   // Step 4: Predict scores for candidate anime.
@@ -159,7 +177,7 @@ export async function getCFScores(
   const predictions = new Map<number, number>();
 
   for (const animeId of candidateIds) {
-    if (targetRatings.has(animeId)) continue; // already rated — skip
+    if (targetRatings.has(animeId)) continue;
 
     let weightedSum = 0;
     let totalWeight = 0;
