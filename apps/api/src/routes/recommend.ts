@@ -35,6 +35,12 @@ const PRESETS: Record<string, Partial<RecommendationConfig>> = {
     annCandidates: 350,
     cfNeighbours: 30,
   },
+
+  strict: {
+    embeddingWeight: 0.55,
+    collaborativeWeight: 0.45,
+    negativeEmbeddingWeight: 0.3,
+  },
 };
 
 // ---------------------------------------------------------------------------
