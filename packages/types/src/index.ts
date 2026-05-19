@@ -1,3 +1,5 @@
+// packages/types/src/index.ts
+
 export interface Anime {
   id: number; // MAL anime ID
   title: string;
@@ -95,3 +97,62 @@ export interface RecommendationExplain {
   dominantSignal: "embedding" | "collaborative" | "popularity_fallback";
   cfInfluence: boolean;
 }
+
+/**
+ * Tuning knobs for the recommendation pipeline.
+ *
+ * Pass a partial object to getRecommendations() — it is merged with
+ * DEFAULT_RECOMMENDATION_CONFIG so you only need to specify the fields
+ * you want to override.
+ *
+ * Fields marked "active" are wired into the current pipeline.
+ * Fields marked "reserved" are accepted and defaulted but have no effect
+ * yet; they will be wired in subsequent refactoring steps.
+ */
+export interface RecommendationConfig {
+  // ---- Blend weights (active) --------------------------------------------
+
+  /** Relative weight of embedding cosine similarity in the final score. */
+  embeddingWeight: number;
+
+  /** Relative weight of collaborative filtering predicted score. */
+  collaborativeWeight: number;
+
+  // ---- Retrieval (active) ------------------------------------------------
+
+  /** Number of pgvector ANN candidates to retrieve before filtering. */
+  annCandidates: number;
+
+  // ---- Explainability (active) -------------------------------------------
+
+  /** How many seed anime to attach to each recommendation's explain block. */
+  seedCount: number;
+
+  // ---- CF neighbourhood tuning (reserved — wired in cf.ts step) ----------
+
+  /** Maximum number of similar users considered per recommendation. */
+  cfNeighbours: number;
+
+  /** Minimum number of shared rated anime required to treat a user as a neighbour. */
+  minCfOverlap: number;
+
+  /** Minimum cosine similarity threshold for CF neighbourhood inclusion. */
+  minCfSimilarity: number;
+}
+
+export const DEFAULT_RECOMMENDATION_CONFIG: RecommendationConfig = {
+  // Blend
+  embeddingWeight: 0.4,
+  collaborativeWeight: 0.6,
+
+  // Retrieval
+  annCandidates: 200,
+
+  // Explainability
+  seedCount: 5,
+
+  // CF (reserved)
+  cfNeighbours: 50,
+  minCfOverlap: 3,
+  minCfSimilarity: 0.1,
+};
