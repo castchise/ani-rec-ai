@@ -1,8 +1,41 @@
 import { Hono } from "hono";
 import { getRecommendations } from "../lib/recommend";
-import type { RecommendationFilters } from "@ani-rec-ai/types";
+import type {
+  RecommendationFilters,
+  RecommendationConfig,
+} from "@ani-rec-ai/types";
 
 export const recommendRouter = new Hono();
+
+// ---------------------------------------------------------------------------
+// Named presets — developer-facing shortcuts for common tuning scenarios.
+// Each preset is a partial RecommendationConfig merged on top of the defaults
+// inside getRecommendations(), so unspecified fields stay at their defaults.
+//
+// Usage: GET /recommendations/:username?preset=exploration
+// ---------------------------------------------------------------------------
+const PRESETS: Record<string, Partial<RecommendationConfig>> = {
+  /**
+   * precision — trust the embedding signal more, use a larger CF neighbourhood.
+   * Good when the user has many ratings and you want tighter semantic matches.
+   */
+  precision: {
+    embeddingWeight: 0.6,
+    collaborativeWeight: 0.4,
+    cfNeighbours: 75,
+  },
+
+  /**
+   * exploration — widen the ANN search, lean slightly more on embeddings.
+   * Surfaces less obvious titles outside the user's usual genres.
+   */
+  exploration: {
+    embeddingWeight: 0.55,
+    collaborativeWeight: 0.45,
+    annCandidates: 350,
+    cfNeighbours: 30,
+  },
+};
 
 // ---------------------------------------------------------------------------
 // GET /recommendations/:username
@@ -15,6 +48,7 @@ export const recommendRouter = new Hono();
 //   excludeGenres  – comma-separated genre blacklist
 //   maxEpisodes    – only show anime with ≤ N episodes
 //   studios        – comma-separated studio whitelist
+//   preset         – named config preset: "precision" | "exploration"
 // ---------------------------------------------------------------------------
 recommendRouter.get("/:username", async (c) => {
   const username = c.req.param("username");
@@ -39,10 +73,17 @@ recommendRouter.get("/:username", async (c) => {
   const studios = c.req.query("studios");
   if (studios) filters.studios = studios.split(",").map((s) => s.trim());
 
+  // Resolve preset — unknown preset names are silently ignored so a typo
+  // doesn't break the request, it just uses defaults.
+  const presetName = c.req.query("preset");
+  const config: Partial<RecommendationConfig> =
+    presetName !== undefined ? (PRESETS[presetName] ?? {}) : {};
+
   try {
     const result = await getRecommendations(username, {
       limit,
       filters,
+      config,
       nomicApiKey: process.env.NOMIC_API_KEY,
     });
 
