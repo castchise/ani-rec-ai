@@ -138,6 +138,20 @@ export interface RecommendationConfig {
 
   /** Minimum cosine similarity threshold for CF neighbourhood inclusion. */
   minCfSimilarity: number;
+
+  /**
+   * How strongly the repulsion vector (averaged embeddings of dropped /
+   * low-scored anime) penalises candidates that resemble disliked content.
+   *
+   * 0.0 = repulsion disabled (default for backwards compat).
+   * 0.3 = moderate penalty — recommended starting point.
+   * 1.0 = strong penalty, may suppress borderline matches aggressively.
+   *
+   * The adjusted embedding score is:
+   *   embScore - negativeEmbeddingWeight * repulsionSimilarity
+   * clamped to [0, 1] before blending.
+   */
+  negativeEmbeddingWeight: number;
 }
 
 export const DEFAULT_RECOMMENDATION_CONFIG: RecommendationConfig = {
@@ -151,8 +165,11 @@ export const DEFAULT_RECOMMENDATION_CONFIG: RecommendationConfig = {
   // Explainability
   seedCount: 5,
 
-  // CF (reserved)
+  // CF
   cfNeighbours: 50,
   minCfOverlap: 3,
   minCfSimilarity: 0.1,
+
+  // Negative signal — off by default so existing behaviour is unchanged
+  negativeEmbeddingWeight: 0.0,
 };

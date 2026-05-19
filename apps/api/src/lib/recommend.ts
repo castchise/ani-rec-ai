@@ -66,7 +66,8 @@ export interface RecommendationEntry {
   status: string | null;
   imageUrl: string | null;
   scores: {
-    embedding: number; // cosine similarity (0-1)
+    embedding: number; // cosine similarity after repulsion penalty (0-1)
+    repulsion: number; // raw repulsion similarity before penalty scaling (0-1)
     cf: number; // CF predicted score normalised (0-1)
     final: number; // blended score used for ranking
   };
@@ -298,6 +299,68 @@ export async function getRecommendations(
   }
 
   // -------------------------------------------------------------------------
+  // 3b. Build repulsion vector from dropped / low-scored anime
+  //
+  // Fetched separately so the positive taste vector is never contaminated by
+  // disliked content. Only runs when the config actually enables the penalty,
+  // avoiding a pointless DB round-trip when negativeEmbeddingWeight is 0.
+  // -------------------------------------------------------------------------
+  let negativeVector: number[] | null = null;
+
+  if (cfg.negativeEmbeddingWeight > 0) {
+    const dislikedRows = listRows.filter(
+      (r) =>
+        r.status === "dropped" ||
+        (r.score !== null && r.score <= 4 && r.score > 0),
+    );
+
+    if (dislikedRows.length > 0) {
+      const dislikedIds = dislikedRows.map((r) => r.animeId);
+
+      const negEmbRows = await db
+        .select({
+          id: anime.id,
+          title: anime.title,
+          embedding: anime.embedding,
+          score: userAnimeList.score,
+        })
+        .from(anime)
+        .innerJoin(userAnimeList, eq(userAnimeList.animeId, anime.id))
+        .where(
+          sql`${anime.id} = ANY(ARRAY[${sql.raw(dislikedIds.join(","))}]::int[])
+            AND ${userAnimeList.userId} = ${user.id}::uuid
+            AND ${anime.embedding} IS NOT NULL`,
+        );
+
+      const negativePairs: Array<{ vec: number[]; weight: number }> = [];
+
+      for (const r of negEmbRows) {
+        const vec = parseEmbedding(r.embedding);
+        if (vec === null) continue;
+
+        // Weight by inverse score: score 1 → weight 1.0, score 4 → weight 0.25.
+        // Dropped entries (score null) get a fixed weight of 0.8 — significant
+        // but slightly less than an explicit score of 1.
+        const rawScore = r.score ?? null;
+        const weight = rawScore !== null ? (5 - rawScore) / 4 : 0.8;
+
+        negativePairs.push({ vec, weight });
+
+        // Add disliked entries into seedEmbeddingMap so buildSeedExplanation
+        // can surface them with sentiment: "disliked" when they're close to
+        // a candidate.
+        seedEmbeddingMap.set(r.id, {
+          vec,
+          score: rawScore ?? 0,
+          title: r.title,
+        });
+      }
+
+      negativeVector = weightedAverageVectors(negativePairs);
+    }
+  }
+
+  // -------------------------------------------------------------------------
   // 4. pgvector ANN search — fetch candidate anime
   // -------------------------------------------------------------------------
   let strategy: RecommendResult["meta"]["strategy"] = "popularity_fallback";
@@ -454,7 +517,19 @@ export async function getRecommendations(
   // 7. Blend scores and rank
   // -------------------------------------------------------------------------
   const ranked = filtered.map((r) => {
-    const embScore = r.embScore;
+    // Apply repulsion penalty when a negative vector exists and the candidate
+    // has an embedding to compare against. Clamped to [0, 1] so a strong
+    // repulsion signal can't produce a negative score that corrupts the blend.
+    const rawEmbScore = r.embScore;
+    const repulsionSim =
+      negativeVector !== null && r.embedding !== null
+        ? Math.max(0, dotProduct(negativeVector, r.embedding))
+        : 0;
+    const embScore = Math.max(
+      0,
+      rawEmbScore - cfg.negativeEmbeddingWeight * repulsionSim,
+    );
+
     const cfScore = cfScores.get(r.id) ?? 0;
 
     let final: number;
@@ -490,6 +565,7 @@ export async function getRecommendations(
       imageUrl: r.imageUrl,
       scores: {
         embedding: Math.round(embScore * 1_000) / 1_000,
+        repulsion: Math.round(repulsionSim * 1_000) / 1_000,
         cf: Math.round(cfScore * 1_000) / 1_000,
         final: Math.round(final * 1_000) / 1_000,
       },
