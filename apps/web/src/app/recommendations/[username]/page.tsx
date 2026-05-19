@@ -56,6 +56,7 @@ export default function RecommendationsPage({ params }: Props) {
           limit: RECOMMENDATIONS_LIMIT,
           excludeWatched: "false",
           excludePtw: "false",
+          preset: "precision",
         });
 
         const response = await fetch(
