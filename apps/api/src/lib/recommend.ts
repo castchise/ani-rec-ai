@@ -1,4 +1,6 @@
 /**
+ * recommend.ts — Hybrid recommendation pipeline.
+ *
  * Pipeline for a single user request:
  *
  *   1. Load the user's scored anime from DB.
@@ -25,19 +27,15 @@ import { NomicClient } from "@ani-rec-ai/api-clients";
 import type {
   RecommendationFilters,
   RecommendationExplain,
+  RecommendationConfig,
   SeedAnime,
 } from "@ani-rec-ai/types";
+import { DEFAULT_RECOMMENDATION_CONFIG } from "@ani-rec-ai/types";
 import { getCFScores, loadUserRatings } from "./cf";
 
-// Weight given to embedding similarity vs CF score in the final blend.
-const EMBEDDING_WEIGHT = 0.4;
-const CF_WEIGHT = 0.6;
-
-// Number of pgvector ANN candidates to fetch before filtering/re-ranking.
-const ANN_CANDIDATES = 200;
-
-// Number of seed anime to include in each recommendation's explanation.
-const SEED_COUNT = 5;
+// ---------------------------------------------------------------------------
+// File-local types
+// ---------------------------------------------------------------------------
 
 /**
  * Embeddings for the user's top-rated anime, retained after taste vector
@@ -51,7 +49,7 @@ type SeedEmbeddingMap = Map<
 >;
 
 // ---------------------------------------------------------------------------
-// Types
+// Public types
 // ---------------------------------------------------------------------------
 
 export interface RecommendationEntry {
@@ -187,15 +185,27 @@ function buildSeedExplanation(
     .slice(0, maxSeeds);
 }
 
+// ---------------------------------------------------------------------------
+// Main export
+// ---------------------------------------------------------------------------
+
 export async function getRecommendations(
   malUsername: string,
   options: {
     limit?: number;
     filters?: RecommendationFilters;
     nomicApiKey?: string;
+    config?: Partial<RecommendationConfig>;
   } = {},
 ): Promise<RecommendResult> {
   const { limit = 20, filters = {}, nomicApiKey } = options;
+
+  // Merge caller overrides with defaults. All pipeline code uses cfg.*
+  // so every tunable value lives in one place.
+  const cfg: RecommendationConfig = {
+    ...DEFAULT_RECOMMENDATION_CONFIG,
+    ...options.config,
+  };
 
   // -------------------------------------------------------------------------
   // 1. Resolve user
@@ -341,7 +351,7 @@ export async function getRecommendations(
       WHERE embedding IS NOT NULL
         ${sql.raw(excludeIds)}
       ORDER BY embedding <=> ${vectorLiteral}::vector
-      LIMIT ${ANN_CANDIDATES}
+      LIMIT ${cfg.annCandidates}
     `);
 
     candidateRows = result.map((r) => ({
@@ -374,7 +384,7 @@ export async function getRecommendations(
       .from(anime)
       .where(sql`${anime.popularity} IS NOT NULL ${excludeIds}`)
       .orderBy(sql`${anime.popularity} ASC`)
-      .limit(ANN_CANDIDATES);
+      .limit(cfg.annCandidates);
 
     const existing = new Set(candidateRows.map((r) => r.id));
     for (const r of fallback) {
@@ -429,7 +439,11 @@ export async function getRecommendations(
   // 6. Collaborative filtering re-ranking
   // -------------------------------------------------------------------------
   const candidateIds = filtered.map((r) => r.id);
-  const cfScores = await getCFScores(user.id, userRatings, candidateIds);
+  const cfScores = await getCFScores(user.id, userRatings, candidateIds, {
+    cfNeighbours: cfg.cfNeighbours,
+    minCfOverlap: cfg.minCfOverlap,
+    minCfSimilarity: cfg.minCfSimilarity,
+  });
   const cfNeighboursFound = cfScores.size > 0;
 
   if (cfNeighboursFound) {
@@ -445,7 +459,8 @@ export async function getRecommendations(
 
     let final: number;
     if (cfNeighboursFound) {
-      final = EMBEDDING_WEIGHT * embScore + CF_WEIGHT * cfScore;
+      final =
+        cfg.embeddingWeight * embScore + cfg.collaborativeWeight * cfScore;
     } else if (embScore > 0) {
       final = embScore;
     } else {
@@ -481,7 +496,7 @@ export async function getRecommendations(
       explain: {
         seeds:
           r.embedding !== null && seedEmbeddingMap.size > 0
-            ? buildSeedExplanation(r.embedding, seedEmbeddingMap, SEED_COUNT)
+            ? buildSeedExplanation(r.embedding, seedEmbeddingMap, cfg.seedCount)
             : [],
         dominantSignal,
         cfInfluence: cfNeighboursFound && cfScore > 0,
