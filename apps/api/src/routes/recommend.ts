@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { getRecommendations } from "../lib/recommend";
+import { getRecommendations, getAnimeRequirements } from "../lib/recommend";
 import type {
   RecommendationFilters,
   RecommendationConfig,
@@ -220,5 +220,41 @@ recommendRouter.get("/:username", async (c) => {
     const e = err as { message: string; status?: number };
     const status = e.status ?? 500;
     return c.json({ error: e.message }, status as 404 | 500);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// GET /recommendations/:username/anime/:animeId/requirements
+//
+// Query params:
+//   preset  – named config preset (same as above)
+//   limit   – top-N cutoff to estimate (default: 20)
+// ---------------------------------------------------------------------------
+recommendRouter.get("/:username/anime/:animeId/requirements", async (c) => {
+  const username = c.req.param("username");
+  const animeId = Number(c.req.param("animeId"));
+
+  if (isNaN(animeId) || animeId < 0) {
+    return c.json({ error: "Invalid anime ID" }, 400);
+  }
+
+  const limit = Math.min(Number(c.req.query("limit") ?? 20), 100);
+
+  // Resolve preset
+  const presetName = c.req.query("preset");
+  const config: Partial<RecommendationConfig> =
+    presetName !== undefined ? (PRESETS[presetName] ?? {}) : {};
+
+  try {
+    const result = await getAnimeRequirements(username, animeId, {
+      limit,
+      config,
+    });
+
+    return c.json(result);
+  } catch (err) {
+    const e = err as { message: string; status?: number };
+    const status = e.status ?? 500;
+    return c.json({ error: e.message }, status as 400 | 404 | 500);
   }
 });

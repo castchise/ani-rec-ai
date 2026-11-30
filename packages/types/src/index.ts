@@ -204,3 +204,65 @@ export const DEFAULT_RECOMMENDATION_CONFIG: RecommendationConfig = {
   // Negative signal — off by default so existing behaviour is unchanged
   negativeEmbeddingWeight: 0.3,
 };
+
+// ---------------------------------------------------------------------------
+// Anime Requirements ("What Would It Take")
+// ---------------------------------------------------------------------------
+
+/** A blocking factor that prevents an anime from being recommended. */
+export interface BlockingFactor {
+  /** Which scoring signal is affected */
+  signal: "embedding" | "repulsion" | "cf" | "rank";
+  /** Short description of the problem */
+  issue: string;
+  /** Detailed explanation of why this matters */
+  detail: string;
+  /** Actionable suggestion to fix the problem */
+  suggestedFix: string;
+}
+
+/** Score breakdown for a specific anime against the user's taste profile */
+export interface AnimeScoreBreakdown {
+  embedding: number; // raw taste vector similarity
+  repulsion: number; // repulsion similarity before penalty
+  cf: number; // CF predicted score (0 if no neighbours)
+  final: number; // blended final score
+  repulsionPenalty: number; // actual penalty applied
+}
+
+/** Full requirements analysis for a specific anime */
+export interface AnimeRequirements {
+  /** The anime being analyzed */
+  anime: {
+    id: number;
+    title: string;
+    titleEnglish?: string | null;
+    imageUrl?: string | null;
+    genres?: string[];
+  };
+  /** Current score and the top-20 cutoff */
+  currentScore: number;
+  top20Cutoff: number;
+  /** How much the score needs to improve */
+  gap: number;
+  /** Score breakdown across all signals */
+  scores: AnimeScoreBreakdown;
+  /** List of blocking factors, sorted by impact desc */
+  blockingFactors: BlockingFactor[];
+  /** Top liked seeds that contribute to the taste vector */
+  positiveSeeds: SeedAnime[];
+  /** Top disliked seeds that contribute to the repulsion vector */
+  negativeSeeds: SeedAnime[];
+  /** Whether CF neighbours were found for this anime */
+  cfNeighboursFound: boolean;
+  /** How many CF neighbours rated this anime */
+  cfNeighbourCount: number;
+}
+
+/** Options for the getAnimeRequirements API function */
+export interface GetAnimeRequirementsOptions {
+  /** Top-N cutoff to estimate (default: 20) */
+  limit?: number;
+  /** Config override for scoring weights and thresholds */
+  config?: Partial<RecommendationConfig>;
+}
