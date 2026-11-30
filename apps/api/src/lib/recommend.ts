@@ -259,7 +259,11 @@ export async function getRecommendations(
       const vec = parseEmbedding(r.embedding);
       if (vec === null) continue;
 
-      pairs.push({ vec, weight: (r.score ?? 5) / 10 });
+      // Aggressive weighting: score² / 100 gives top-rated anime 2x the
+      // influence of borderline (7) ones. Score 10 → 1.0, 8 → 0.64,
+      // 7 → 0.49, 5 → 0.25, 3 → 0.09.
+      const score = r.score ?? 0;
+      pairs.push({ vec, weight: score > 0 ? Math.pow(score / 10, 2) : 0 });
 
       seedEmbeddingMap.set(r.id, {
         vec,
