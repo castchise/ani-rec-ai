@@ -519,11 +519,12 @@ export async function getRecommendations(
     }
   }
 
-  const cfScores = await getCFScores(user.id, userRatings, candidateIds, {
+  const cfResult = await getCFScores(user.id, userRatings, candidateIds, {
     cfNeighbours: cfg.cfNeighbours,
     minCfOverlap: cfg.minCfOverlap,
     minCfSimilarity: cfg.minCfSimilarity,
   }, targetDislikes);
+  const cfScores = cfResult.scores;
   const cfNeighboursFound = cfScores.size > 0;
 
   if (cfNeighboursFound) {
@@ -803,6 +804,7 @@ export async function getAnimeRequirements(
   // ---------------------------------------------------------------------------
   let rawEmbScore = 0;
   let repulsionSim = 0;
+  let repulsionFactor = 1;
   let finalEmbScore = 0;
 
   if (tasteVector) {
@@ -812,7 +814,7 @@ export async function getAnimeRequirements(
 
   if (negativeVector) {
     repulsionSim = Math.max(0, dotProduct(negativeVector, candidateEmbedding));
-    const repulsionFactor = Math.max(0, 1 - cfg.negativeEmbeddingWeight * repulsionSim);
+    repulsionFactor = Math.max(0, 1 - cfg.negativeEmbeddingWeight * repulsionSim);
     finalEmbScore = rawEmbScore * repulsionFactor;
   } else {
     finalEmbScore = rawEmbScore;
@@ -837,9 +839,9 @@ export async function getAnimeRequirements(
       },
       targetDislikes,
     );
-    cfScore = cfResult.get(animeId) ?? 0;
+    cfScore = cfResult.scores.get(animeId) ?? 0;
     cfNeighboursFound = cfScore > 0;
-    cfNeighbourCount = cfNeighboursFound ? 1 : 0; // We queried a single ID
+    cfNeighbourCount = cfResult.neighbourCount.get(animeId) ?? 0;
   }
 
   // ---------------------------------------------------------------------------
@@ -864,57 +866,15 @@ export async function getAnimeRequirements(
   );
 
   const gap = Math.max(0, top20Cutoff - finalScore);
+  const included = gap < 0.001; // title would be in the top-N
 
   // ---------------------------------------------------------------------------
-  // 10. Build blocking factors
+  // 10. Build blocking factors — ONLY when the title is NOT included
   // ---------------------------------------------------------------------------
   const blockingFactors: import("@ani-rec-ai/types").BlockingFactor[] = [];
 
-  // Embedding factor
-  if (tasteVector) {
-    const similarity = Math.round(rawEmbScore * 1000) / 1000;
-    if (rawEmbScore < 0.5) {
-      blockingFactors.push({
-        signal: "embedding",
-        issue: `Low taste vector similarity (${similarity})`,
-        detail: `Your taste vector is weighted toward your top-rated anime. This title scores ${similarity} against that profile.`,
-        suggestedFix: "Rate more anime similar to this one highly to shift your taste vector toward its genre/direction.",
-      });
-    }
-  }
-
-  // Repulsion factor
-  if (negativeVector && repulsionSim > 0.1) {
-    const penalty = Math.round(cfg.negativeEmbeddingWeight * repulsionSim * 1000) / 1000;
-    if (penalty > 0.05) {
-      blockingFactors.push({
-        signal: "repulsion",
-        issue: `Repulsion penalty: -${penalty}`,
-        detail: `This anime's embedding is ${Math.round(repulsionSim * 100)}% similar to your disliked anime. The repulsion signal is reducing your score.`,
-        suggestedFix: "Embedding model limitation — no easy fix unless you re-rate the conflicting anime.",
-      });
-    }
-  }
-
-  // CF factor
-  if (!cfNeighboursFound) {
-    blockingFactors.push({
-      signal: "cf",
-      issue: "No CF neighbours rated this anime",
-      detail: `No users similar enough to you have rated this title. CF signal is unavailable.`,
-      suggestedFix: "Wait for more users to rate it, or lower minCfOverlap in your config.",
-    });
-  } else if (cfNeighbourCount < cfg.minCfOverlap) {
-    blockingFactors.push({
-      signal: "cf",
-      issue: `Insufficient CF neighbours (${cfNeighbourCount} < ${cfg.minCfOverlap})`,
-      detail: `Only ${cfNeighbourCount} similar users rated this title (threshold: ${cfg.minCfOverlap}).`,
-      suggestedFix: "Lower minCfOverlap to accept fewer shared ratings.",
-    });
-  }
-
-  // Rank factor
-  if (gap > 0.05) {
+  if (!included) {
+    // Rank factor (most impactful — determines inclusion)
     blockingFactors.push({
       signal: "rank",
       issue: `Score gap: ${Math.round(gap * 1000) / 1000} below top-${queryLimit} cutoff`,
@@ -923,13 +883,54 @@ export async function getAnimeRequirements(
         ? "Significant gap — need to improve multiple signals."
         : "Small gap — a few more ratings could push it in.",
     });
-  }
 
-  // Sort by impact
-  blockingFactors.sort((a, b) => {
-    const impactOrder: Record<string, number> = { rank: 0, repulsion: 1, embedding: 2, cf: 3 };
-    return (impactOrder[a.signal] ?? 99) - (impactOrder[b.signal] ?? 99);
-  });
+    // Embedding factor
+    if (tasteVector && rawEmbScore < 0.5) {
+      const similarity = Math.round(rawEmbScore * 1000) / 1000;
+      blockingFactors.push({
+        signal: "embedding",
+        issue: `Low taste vector similarity (${similarity})`,
+        detail: `Your taste vector is weighted toward your top-rated anime. This title scores ${similarity} against that profile.`,
+        suggestedFix: "Rate more anime similar to this one highly to shift your taste vector toward its genre/direction.",
+      });
+    }
+
+    // Repulsion factor
+    if (negativeVector && repulsionSim > 0.1) {
+      const penalty = Math.round(cfg.negativeEmbeddingWeight * repulsionSim * 1000) / 1000;
+      if (penalty > 0.05) {
+        blockingFactors.push({
+          signal: "repulsion",
+          issue: `Repulsion penalty: -${penalty}`,
+          detail: `This anime's embedding is ${Math.round(repulsionSim * 100)}% similar to your disliked anime. The repulsion signal is reducing your score by ~${Math.round(repulsionFactor * 100)}%.`,
+          suggestedFix: "Embedding model limitation — no easy fix unless you re-rate the conflicting anime.",
+        });
+      }
+    }
+
+    // CF factor
+    if (!cfNeighboursFound) {
+      blockingFactors.push({
+        signal: "cf",
+        issue: "No CF neighbours rated this anime",
+        detail: `${cfNeighbourCount} similar users rated this title, but none were similar enough to your taste to contribute a score. CF signal is unavailable.`,
+        suggestedFix: "Rate more anime to attract more similar neighbours, or lower minCfSimilarity.",
+      });
+    } else if (cfNeighbourCount === 0) {
+      blockingFactors.push({
+        signal: "cf",
+        issue: "No similar users rated this title",
+        detail: `CF found ${cfNeighbourCount} similar neighbour(s), but none of them have rated this anime. CF signal is unavailable.`,
+        suggestedFix: "Wait for more similar users to rate it.",
+      });
+    }
+
+    // Sort by impact
+    blockingFactors.sort((a, b) => {
+      const impactOrder: Record<string, number> = { rank: 0, repulsion: 1, embedding: 2, cf: 3 };
+      return (impactOrder[a.signal] ?? 99) - (impactOrder[b.signal] ?? 99);
+    });
+  }
 
   // ---------------------------------------------------------------------------
   // 11. Build positive/negative seeds for this candidate
@@ -943,7 +944,7 @@ export async function getAnimeRequirements(
   // ---------------------------------------------------------------------------
   // Return analysis
   // ---------------------------------------------------------------------------
-  return {
+  const result: import("@ani-rec-ai/types").AnimeRequirements = {
     anime: {
       id: candidate.id,
       title: candidate.title,
@@ -954,6 +955,7 @@ export async function getAnimeRequirements(
     currentScore: Math.round(finalScore * 1000) / 1000,
     top20Cutoff: Math.round(top20Cutoff * 1000) / 1000,
     gap: Math.round(gap * 1000) / 1000,
+    included,
     scores: {
       embedding: Math.round(rawEmbScore * 1000) / 1000,
       repulsion: Math.round(repulsionSim * 1000) / 1000,
@@ -967,6 +969,17 @@ export async function getAnimeRequirements(
     cfNeighboursFound,
     cfNeighbourCount,
   };
+
+  // When included === true, attach signals as stats (not blockers)
+  if (included) {
+    result.signals = {
+      embedding: Math.round(rawEmbScore * 1000) / 1000,
+      repulsion: Math.round(repulsionSim * 1000) / 1000,
+      cf: Math.round(cfScore * 1000) / 1000,
+    };
+  }
+
+  return result;
 }
 
 /**

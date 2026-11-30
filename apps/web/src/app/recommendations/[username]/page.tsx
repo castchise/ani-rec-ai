@@ -4,7 +4,8 @@ import RecommendationCard from "@/components/RecommendationCard";
 import { RecommendationEntry } from "@ani-rec-ai/types";
 import { use, useEffect, useState } from "react";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001";
+export const API_BASE =
+  process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001";
 const RECOMMENDATIONS_LIMIT = "200";
 
 const PRESETS = [

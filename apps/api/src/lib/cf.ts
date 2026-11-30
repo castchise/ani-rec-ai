@@ -118,15 +118,20 @@ function buildRatingMap(
  * @returns              Map<animeId, predictedScore> — only contains IDs for which
  *                       at least one similar user has a rating.
  */
+export interface CfScoresResult {
+  scores: Map<number, number>;
+  neighbourCount: Map<number, number>;
+}
+
 export async function getCFScores(
   targetUserId: string,
   targetRatings: Map<number, number>,
   candidateIds: number[],
   config?: Partial<CfConfig>,
   targetDislikes?: Map<number, number>,
-): Promise<Map<number, number>> {
+): Promise<CfScoresResult> {
   if (targetRatings.size === 0 || candidateIds.length === 0) {
-    return new Map();
+    return { scores: new Map(), neighbourCount: new Map() };
   }
 
   const { cfNeighbours, minCfOverlap, minCfSimilarity } = {
@@ -152,7 +157,7 @@ export async function getCFScores(
   `);
 
   const candidateUserIds = candidateResult.map((r) => r.userId);
-  if (candidateUserIds.length === 0) return new Map();
+  if (candidateUserIds.length === 0) return { scores: new Map(), neighbourCount: new Map() };
 
   // -------------------------------------------------------------------------
   // Step 2: Load ratings for candidate users.
@@ -214,28 +219,32 @@ export async function getCFScores(
   // -------------------------------------------------------------------------
   // Step 4: Predict scores for candidate anime.
   // -------------------------------------------------------------------------
-  const predictions = new Map<number, number>();
+  const scores = new Map<number, number>();
+  const neighbourCount = new Map<number, number>();
 
   for (const animeId of candidateIds) {
     if (targetRatings.has(animeId)) continue;
 
     let weightedSum = 0;
     let totalWeight = 0;
+    let raterCount = 0;
 
     for (const { sim, ratings } of topK) {
       const s = ratings.get(animeId);
       if (s !== undefined) {
         weightedSum += sim * s;
         totalWeight += sim;
+        raterCount++;
       }
     }
 
     if (totalWeight > 0) {
-      predictions.set(animeId, weightedSum / totalWeight);
+      scores.set(animeId, weightedSum / totalWeight);
     }
+    neighbourCount.set(animeId, raterCount);
   }
 
-  return predictions;
+  return { scores, neighbourCount };
 }
 
 /**

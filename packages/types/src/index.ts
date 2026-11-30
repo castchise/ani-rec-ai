@@ -245,9 +245,13 @@ export interface AnimeRequirements {
   top20Cutoff: number;
   /** How much the score needs to improve */
   gap: number;
+  /** Whether this title WILL be included in the top-N recommendations */
+  included: boolean;
   /** Score breakdown across all signals */
   scores: AnimeScoreBreakdown;
-  /** List of blocking factors, sorted by impact desc */
+  /** Scored signals — present when included === true. Shows signal strengths and why the title matched. */
+  signals?: { embedding: number; repulsion: number; cf: number };
+  /** Blocking factors — only populated when included === false. Lists what's preventing recommendation. */
   blockingFactors: BlockingFactor[];
   /** Top liked seeds that contribute to the taste vector */
   positiveSeeds: SeedAnime[];
