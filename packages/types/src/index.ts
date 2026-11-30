@@ -83,6 +83,34 @@ export interface SeedAnime {
   embeddingSimilarity: number;
 }
 
+export interface RecommendationEntry {
+  animeId: number;
+  title: string;
+  titleEnglish: string | null;
+  synopsis: string | null;
+  genres: string[];
+  studios: string[];
+  episodeCount: number | null;
+  averageScore: number | null;
+  popularity: number | null;
+  startDate: string | null;
+  status: string | null;
+  imageUrl: string | null;
+  scores: {
+    embedding: number; // cosine similarity after repulsion penalty (0-1)
+    repulsion: number; // raw repulsion similarity before penalty scaling (0-1)
+    cf: number; // CF predicted score normalised (0-1)
+    final: number; // blended score used for ranking
+  };
+  /**
+   * Declarative explanation of why this anime was recommended.
+   * Populated when seeds are available (i.e. the user has rated anime
+   * whose embeddings exist in the DB). May be absent on the popularity
+   * fallback path.
+   */
+  explain?: RecommendationExplain;
+}
+
 /**
  * Declarative explanation of why a specific anime was recommended.
  *
