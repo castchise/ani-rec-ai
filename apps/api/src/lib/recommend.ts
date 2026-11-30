@@ -130,33 +130,62 @@ function dotProduct(a: number[], b: number[]): number {
 
 /**
  * For a given recommendation's embedding vector, find the top N anime from
- * the user's rated history (seedMap) that are closest to it in embedding
- * space. These become the declarative "because you liked/disliked X" seeds.
+ * the user's rated history (seedMap) that had the most influence on this
+ * particular recommendation. Influence = similarity × weight (where weight
+ * = score²/100). Separates them into positive (liked) and negative (disliked)
+ * seeds for explanations like "because you liked A, B and disliked C".
  */
 function buildSeedExplanation(
   candidateVec: number[],
   seedMap: SeedEmbeddingMap,
   maxSeeds: number,
-): SeedAnime[] {
-  const scored: SeedAnime[] = [];
+): { positiveSeeds: SeedAnime[]; negativeSeeds: SeedAnime[] } {
+  const positive: SeedAnime[] = [];
+  const negative: SeedAnime[] = [];
 
   for (const [animeId, seed] of seedMap) {
     const similarity = dotProduct(candidateVec, seed.vec);
-    const sentiment: SeedAnime["sentiment"] =
-      seed.score >= 7 ? "liked" : seed.score <= 4 ? "disliked" : "neutral";
+    const similarityRounded = Math.round(similarity * 1_000) / 1_000;
 
-    scored.push({
-      animeId,
-      title: seed.title,
-      userScore: seed.score,
-      sentiment,
-      embeddingSimilarity: Math.round(similarity * 1_000) / 1_000,
-    });
+    // Weight reflects how much this title influenced the taste vector.
+    // score 10 → weight 1.0, 8 → 0.64, 7 → 0.49
+    const weight = seed.score > 0 ? Math.pow(seed.score / 10, 2) : 0;
+
+    // Influence combines similarity to candidate with weight in taste vector.
+    // A highly-rated anime with moderate similarity can outweigh a borderline
+    // anime with high similarity, because the taste vector was built with
+    // score²/100 weighting.
+    const influence = Math.round(similarity * weight * 1_000) / 1_000;
+
+    if (seed.score >= 7) {
+      positive.push({
+        animeId,
+        title: seed.title,
+        userScore: seed.score,
+        sentiment: "liked",
+        embeddingSimilarity: similarityRounded,
+        influence,
+      });
+    } else if (seed.score <= 4) {
+      negative.push({
+        animeId,
+        title: seed.title,
+        userScore: seed.score,
+        sentiment: "disliked",
+        embeddingSimilarity: similarityRounded,
+        influence,
+      });
+    }
   }
 
-  return scored
-    .sort((a, b) => b.embeddingSimilarity - a.embeddingSimilarity)
-    .slice(0, maxSeeds);
+  return {
+    positiveSeeds: positive
+      .sort((a, b) => b.influence - a.influence)
+      .slice(0, maxSeeds),
+    negativeSeeds: negative
+      .sort((a, b) => b.influence - a.influence)
+      .slice(0, maxSeeds),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -479,11 +508,20 @@ export async function getRecommendations(
   // 6. Collaborative filtering re-ranking
   // -------------------------------------------------------------------------
   const candidateIds = filtered.map((r) => r.id);
+
+  // Build a map of disliked anime (score <= 4) for Dislike-Aware CF
+  const targetDislikes = new Map<number, number>();
+  for (const r of listRows) {
+    if ((r.score ?? 0) <= 4) {
+      targetDislikes.set(r.animeId, (r.score ?? 0) / 10);
+    }
+  }
+
   const cfScores = await getCFScores(user.id, userRatings, candidateIds, {
     cfNeighbours: cfg.cfNeighbours,
     minCfOverlap: cfg.minCfOverlap,
     minCfSimilarity: cfg.minCfSimilarity,
-  });
+  }, targetDislikes);
   const cfNeighboursFound = cfScores.size > 0;
 
   if (cfNeighboursFound) {
@@ -494,18 +532,19 @@ export async function getRecommendations(
   // 7. Blend scores and rank
   // -------------------------------------------------------------------------
   const ranked = filtered.map((r) => {
-    // Apply repulsion penalty when a negative vector exists and the candidate
-    // has an embedding to compare against. Clamped to [0, 1] so a strong
-    // repulsion signal can't produce a negative score that corrupts the blend.
+    // Apply multiplicative repulsion when a negative vector exists and the
+    // candidate has an embedding to compare against. This scales the score
+    // down proportionally to how similar it is to the user's dislikes.
     const rawEmbScore = r.embScore;
     const repulsionSim =
       negativeVector !== null && r.embedding !== null
         ? Math.max(0, dotProduct(negativeVector, r.embedding))
         : 0;
-    const embScore = Math.max(
-      0,
-      rawEmbScore - cfg.negativeEmbeddingWeight * repulsionSim,
-    );
+
+    // Multiplicative repulsion: scale the score down based on similarity to dislikes.
+    // If repulsionSim is 0.8 and weight is 1.0, the score becomes 20% of its original value.
+    const repulsionFactor = Math.max(0, 1 - cfg.negativeEmbeddingWeight * repulsionSim);
+    const embScore = rawEmbScore * repulsionFactor;
 
     const cfScore = cfScores.get(r.id) ?? 0;
 
@@ -546,14 +585,18 @@ export async function getRecommendations(
         cf: Math.round(cfScore * 1_000) / 1_000,
         final: Math.round(final * 1_000) / 1_000,
       },
-      explain: {
-        seeds:
+      explain: (() => {
+        const seeds =
           r.embedding !== null && seedEmbeddingMap.size > 0
             ? buildSeedExplanation(r.embedding, seedEmbeddingMap, cfg.seedCount)
-            : [],
-        dominantSignal,
-        cfInfluence: cfNeighboursFound && cfScore > 0,
-      } satisfies RecommendationExplain,
+            : { positiveSeeds: [] };
+
+        return {
+          positiveSeeds: seeds.positiveSeeds,
+          dominantSignal,
+          cfInfluence: cfNeighboursFound && cfScore > 0,
+        } satisfies RecommendationExplain;
+      })(),
     } satisfies RecommendationEntry;
   });
 

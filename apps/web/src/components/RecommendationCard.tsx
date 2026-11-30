@@ -75,20 +75,20 @@ export default function RecommendationCard({
 
       <div className="h-0.5 w-full bg-slate-100" />
 
-      {explain && explain.seeds.length > 0 && (
+      {explain && explain.positiveSeeds.length > 0 && (
         <div className="w-full py-1 px-2">
-          <h5 className="font-semibold text-lg text-left">
-            Recommendation based on:
-          </h5>
-          <div className="flex flex-col items-start">
-            {explain.seeds.map(({ animeId, title, userScore, sentiment }) => (
+          <p className="text-sm text-left text-slate-700">
+            You've got this recommendation because you've liked:
+          </p>
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1">
+            {explain.positiveSeeds.map(({ animeId, title, influence }) => (
               <Link
                 key={animeId}
                 href={`https://myanimelist.net/anime/${animeId}`}
                 target="_blank"
-                className={`underline text-left capitalize trunacte ${sentiment === "liked" ? "text-green-700" : "text-red-500"}`}
+                className="text-xs text-green-700 hover:text-green-800 hover:underline truncate max-w-40"
               >
-                {title} (score {userScore})
+                {title} <span className="text-slate-400">({influence})</span>
               </Link>
             ))}
           </div>

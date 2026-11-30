@@ -81,6 +81,8 @@ export interface SeedAnime {
   userScore: number;
   sentiment: "liked" | "disliked" | "neutral";
   embeddingSimilarity: number;
+  /** Similarity × weight (score²/100) — how much this title influenced the recommendation */
+  influence: number;
 }
 
 export interface RecommendationEntry {
@@ -121,7 +123,8 @@ export interface RecommendationEntry {
  *                  (i.e. at least one CF neighbour rated this anime).
  */
 export interface RecommendationExplain {
-  seeds: SeedAnime[];
+  /** Top liked anime that boosted this recommendation, sorted by influence desc */
+  positiveSeeds: SeedAnime[];
   dominantSignal: "embedding" | "collaborative" | "popularity_fallback";
   cfInfluence: boolean;
 }
