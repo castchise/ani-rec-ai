@@ -184,20 +184,20 @@ export interface RecommendationConfig {
 
 export const DEFAULT_RECOMMENDATION_CONFIG: RecommendationConfig = {
   // Blend
-  embeddingWeight: 0.1,
-  collaborativeWeight: 0.9,
+  embeddingWeight: 0.6,
+  collaborativeWeight: 0.3,
 
   // Retrieval
-  annCandidates: 200,
+  annCandidates: 300,
 
   // Explainability
   seedCount: 10,
 
   // CF
-  cfNeighbours: 50,
-  minCfOverlap: 3,
-  minCfSimilarity: 0.1,
+  cfNeighbours: 30,
+  minCfOverlap: 5,
+  minCfSimilarity: 0.2,
 
   // Negative signal — off by default so existing behaviour is unchanged
-  negativeEmbeddingWeight: 0.5,
+  negativeEmbeddingWeight: 0.3,
 };

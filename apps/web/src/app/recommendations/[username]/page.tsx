@@ -5,7 +5,22 @@ import { RecommendationEntry } from "@ani-rec-ai/types";
 import { use, useEffect, useState } from "react";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001";
-const RECOMMENDATIONS_LIMIT = "100";
+const RECOMMENDATIONS_LIMIT = "200";
+
+const PRESETS = [
+  { value: "", label: "Default (no preset)" },
+  { value: "precision", label: "Precision (default)" },
+  { value: "exploration", label: "Exploration" },
+  { value: "strict", label: "Strict" },
+  { value: "pure_embedding", label: "Pure Embedding (no CF)" },
+  { value: "wide_search", label: "Wide Search (500 candidates)" },
+  { value: "high_repulsion", label: "High Repulsion (anti-comedy)" },
+  { value: "strict_cf", label: "Strict CF (super-neighbours)" },
+  { value: "balanced_tight", label: "Balanced Tight" },
+  { value: "niche_heavy", label: "Niche Heavy (90% embedding)" },
+  { value: "wide_search_heavy", label: "Wide Search Heavy (1000 candidates)" },
+  { value: "anti_comedy", label: "Anti-Comedy (disable CF)" },
+] as const;
 // export interface RecommendationEntry {
 //   animeId: number;
 //   title: string;
@@ -45,20 +60,23 @@ interface Props {
 export default function RecommendationsPage({ params }: Props) {
   const { username } = use(params);
 
-  const [isLoading, setIsLoading] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [animeRecommendations, setAnimeRecommendations] = useState<
     RecommendationEntry[]
   >([]);
+  const [selectedPreset, setSelectedPreset] = useState("");
 
   useEffect(() => {
     async function loadRecommendations() {
+      setIsLoading(true);
+
       try {
         const queryParams = new URLSearchParams({
           limit: RECOMMENDATIONS_LIMIT,
           excludeWatched: "false",
           excludePtw: "false",
-          preset: "precision",
+          ...(selectedPreset && { preset: selectedPreset }),
         });
 
         const response = await fetch(
@@ -96,13 +114,13 @@ export default function RecommendationsPage({ params }: Props) {
     }
 
     loadRecommendations();
-    // eslint-disable-next-line
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedPreset]);
 
   return (
     <main className="min-h-screen  flex items-center justify-center p-6">
       {isLoading ? (
-        <h1 className="text-white text-2xl font-bold">
+        <h1 className="text-black/50 text-2xl font-bold">
           Getting recommendations...
         </h1>
       ) : (
@@ -118,6 +136,20 @@ export default function RecommendationsPage({ params }: Props) {
               {error}
             </p>
           )}
+
+          <div className="mt-5 mb-4 flex justify-center">
+            <select
+              value={selectedPreset}
+              onChange={(e) => setSelectedPreset(e.target.value)}
+              className="px-4 py-2 rounded-lg border border-gray-300 bg-white text-black focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+            >
+              {PRESETS.map((preset) => (
+                <option key={preset.value} value={preset.value}>
+                  {preset.label}
+                </option>
+              ))}
+            </select>
+          </div>
 
           <div className="mt-5 flex flex-wrap gap-5">
             {animeRecommendations.map((animeRecommendation) => (

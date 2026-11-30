@@ -15,6 +15,10 @@ export const recommendRouter = new Hono();
 // Usage: GET /recommendations/:username?preset=exploration
 // ---------------------------------------------------------------------------
 const PRESETS: Record<string, Partial<RecommendationConfig>> = {
+  // -------------------------------------------------------
+  // ORIGINAL PRESETS
+  // -------------------------------------------------------
+
   /**
    * precision — trust the embedding signal more, use a larger CF neighbourhood.
    * Good when the user has many ratings and you want tighter semantic matches.
@@ -23,6 +27,9 @@ const PRESETS: Record<string, Partial<RecommendationConfig>> = {
     embeddingWeight: 0.6,
     collaborativeWeight: 0.4,
     cfNeighbours: 75,
+    minCfOverlap: 10,
+    minCfSimilarity: 0.4,
+    negativeEmbeddingWeight: 0.5,
   },
 
   /**
@@ -34,12 +41,127 @@ const PRESETS: Record<string, Partial<RecommendationConfig>> = {
     collaborativeWeight: 0.45,
     annCandidates: 350,
     cfNeighbours: 30,
+    minCfOverlap: 10,
+    minCfSimilarity: 0.4,
+    negativeEmbeddingWeight: 0.5,
   },
 
   strict: {
     embeddingWeight: 0.55,
     collaborativeWeight: 0.45,
-    negativeEmbeddingWeight: 0.3,
+    cfNeighbours: 20,
+    minCfOverlap: 10,
+    minCfSimilarity: 0.5,
+    negativeEmbeddingWeight: 0.5,
+  },
+
+  // -------------------------------------------------------
+  // TESTING PRESETS
+  // -------------------------------------------------------
+
+  // -------------------------------------------------------
+  // HYPOTHESIS: CF is the enemy. Your taste is niche, and
+  // the "crowd" recommends popular comedy.
+  // -------------------------------------------------------
+  pure_embedding: {
+    embeddingWeight: 1.0,
+    collaborativeWeight: 0,
+    cfNeighbours: 0, // effectively disables CF
+    minCfOverlap: 999, // impossible threshold
+    minCfSimilarity: 1.0, // impossible threshold
+    negativeEmbeddingWeight: 1.0,
+  },
+
+  // -------------------------------------------------------
+  // HYPOTHESIS: FMA/Frieren are at position 201+ in the ANN
+  // list. We need to look further out.
+  // -------------------------------------------------------
+  wide_search: {
+    embeddingWeight: 0.7,
+    collaborativeWeight: 0.3,
+    annCandidates: 500, // look 2.5x deeper
+    cfNeighbours: 20,
+    minCfOverlap: 10,
+    minCfSimilarity: 0.4,
+    negativeEmbeddingWeight: 0.5,
+  },
+
+  // -------------------------------------------------------
+  // HYPOTHESIS: Repulsion isn't strong enough.
+  // We need to crush comedy scores entirely.
+  // -------------------------------------------------------
+  high_repulsion: {
+    embeddingWeight: 0.8,
+    collaborativeWeight: 0.2,
+    negativeEmbeddingWeight: 1.0, // max penalty
+    cfNeighbours: 10,
+    minCfOverlap: 10,
+    minCfSimilarity: 0.5,
+  },
+
+  // -------------------------------------------------------
+  // HYPOTHESIS: CF is actually useful, but your neighbours
+  // are too loose. We need "super-neighbours".
+  // -------------------------------------------------------
+  strict_cf: {
+    embeddingWeight: 0.3,
+    collaborativeWeight: 0.7,
+    cfNeighbours: 10,
+    minCfOverlap: 20, // require 20 shared ratings
+    minCfSimilarity: 0.8, // require 80% taste match
+    negativeEmbeddingWeight: 0.5,
+  },
+
+  // -------------------------------------------------------
+  // HYPOTHESIS: You need a middle ground.
+  // -------------------------------------------------------
+  balanced_tight: {
+    embeddingWeight: 0.6,
+    collaborativeWeight: 0.4,
+    cfNeighbours: 20,
+    minCfOverlap: 10,
+    minCfSimilarity: 0.5,
+    negativeEmbeddingWeight: 0.8,
+  },
+
+  // -------------------------------------------------------
+  // HYPOTHESIS: Your taste is so strong that CF is noise.
+  // Trust the embedding 90%.
+  // -------------------------------------------------------
+  niche_heavy: {
+    embeddingWeight: 0.9,
+    collaborativeWeight: 0.1,
+    cfNeighbours: 5,
+    minCfOverlap: 10,
+    minCfSimilarity: 0.7,
+    negativeEmbeddingWeight: 1.0, // strong repulsion for niche taste
+  },
+
+  // -------------------------------------------------------
+  // HYPOTHESIS: The embedding model is wrong about genres.
+  // We force it to look at a wider pool (1000 candidates)
+  // to find FMA/Frieren even if they are further away.
+  // -------------------------------------------------------
+  wide_search_heavy: {
+    embeddingWeight: 0.8,
+    collaborativeWeight: 0.2,
+    annCandidates: 1000, // look very deep
+    cfNeighbours: 10,
+    minCfOverlap: 10,
+    minCfSimilarity: 0.5,
+    negativeEmbeddingWeight: 0.5,
+  },
+
+  // -------------------------------------------------------
+  // HYPOTHESIS: Anti-comedy specific.
+  // -------------------------------------------------------
+  anti_comedy: {
+    embeddingWeight: 0.5,
+    collaborativeWeight: 0.1,
+    cfNeighbours: 0, // disable CF
+    minCfOverlap: 999, // effectively disables CF
+    minCfSimilarity: 1.0, // effectively disables CF
+    negativeEmbeddingWeight: 1.0,
   },
 };
 
@@ -59,7 +181,7 @@ const PRESETS: Record<string, Partial<RecommendationConfig>> = {
 recommendRouter.get("/:username", async (c) => {
   const username = c.req.param("username");
 
-  const limit = Math.min(Number(c.req.query("limit") ?? 20), 100);
+  const limit = Math.min(Number(c.req.query("limit") ?? 20), 1000);
 
   const filters: RecommendationFilters = {
     excludeWatched: c.req.query("excludeWatched") !== "false",
