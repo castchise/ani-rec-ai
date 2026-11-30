@@ -1,40 +1,42 @@
 "use client";
 
 import RecommendationCard from "@/components/RecommendationCard";
+import { RecommendationEntry } from "@ani-rec-ai/types";
 import { use, useEffect, useState } from "react";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001";
 const RECOMMENDATIONS_LIMIT = "100";
-export interface RecommendationEntry {
-  animeId: number;
-  title: string;
-  titleEnglish: string | null;
-  synopsis: string | null;
-  genres: string[];
-  studios: string[];
-  episodeCount: number | null;
-  averageScore: number | null;
-  popularity: number | null;
-  startDate: string | null;
-  status: string | null;
-  imageUrl: string | null;
-  scores: {
-    embedding: number; // cosine similarity (0-1)
-    cf: number; // CF predicted score normalised (0-1)
-    final: number; // blended score used for ranking
-  };
-}
-interface RecommendResult {
-  userId: string;
-  malUsername: string;
-  recommendations: RecommendationEntry[];
-  meta: {
-    ratedCount: number;
-    embeddingsAvailable: number;
-    cfNeighboursFound: boolean;
-    strategy: "hybrid" | "embedding_only" | "popularity_fallback";
-  };
-}
+// export interface RecommendationEntry {
+//   animeId: number;
+//   title: string;
+//   titleEnglish: string | null;
+//   synopsis: string | null;
+//   genres: string[];
+//   studios: string[];
+//   episodeCount: number | null;
+//   averageScore: number | null;
+//   popularity: number | null;
+//   startDate: string | null;
+//   status: string | null;
+//   imageUrl: string | null;
+//   scores: {
+//     embedding: number; // cosine similarity (0-1)
+//     cf: number; // CF predicted score normalised (0-1)
+//     final: number; // blended score used for ranking
+//   };
+//   explain: RecommendationExplain
+// }
+// interface RecommendResult {
+//   userId: string;
+//   malUsername: string;
+//   recommendations: RecommendationEntry[];
+//   meta: {
+//     ratedCount: number;
+//     embeddingsAvailable: number;
+//     cfNeighboursFound: boolean;
+//     strategy: "hybrid" | "embedding_only" | "popularity_fallback";
+//   };
+// }
 
 interface Props {
   params: Promise<{ username: string }>;
