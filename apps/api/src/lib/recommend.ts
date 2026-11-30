@@ -220,10 +220,10 @@ export async function getRecommendations(
   }
 
   // Top-rated anime for taste vector (score >= 7, sorted desc)
+  // No cap — use all liked anime for the full signal
   const topRated = listRows
     .filter((r) => (r.score ?? 0) >= 7)
-    .sort((a, b) => (b.score ?? 0) - (a.score ?? 0))
-    .slice(0, 50);
+    .sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
 
   // -------------------------------------------------------------------------
   // 3. Load embeddings for top-rated anime & compute taste vector
