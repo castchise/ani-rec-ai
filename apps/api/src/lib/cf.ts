@@ -67,6 +67,30 @@ function cosineSim(a: Map<number, number>, b: Map<number, number>): number {
   return denom > 0 ? dot / denom : 0;
 }
 
+/**
+ * Computes a "Dislike Alignment" score for a neighbour.
+ * Neighbours who share our dislikes get a boost; neighbours who like what we hate get a penalty.
+ */
+function computeDislikeAlignment(
+  targetDislikes: Map<number, number>,
+  neighbourRatings: Map<number, number>,
+): number {
+  let alignment = 0;
+  for (const [id, _score] of targetDislikes) {
+    const nScore = neighbourRatings.get(id);
+    if (nScore !== undefined) {
+      if (nScore <= 0.4) {
+        // Neighbour also dislikes (score <= 4)
+        alignment += 1;
+      } else if (nScore >= 0.7) {
+        // Neighbour likes it (score >= 7)
+        alignment -= 1;
+      }
+    }
+  }
+  return alignment;
+}
+
 /** Build a normalised (0-1) rating map from DB rows. */
 function buildRatingMap(
   rows: { animeId: number; score: number | null }[],
@@ -99,6 +123,7 @@ export async function getCFScores(
   targetRatings: Map<number, number>,
   candidateIds: number[],
   config?: Partial<CfConfig>,
+  targetDislikes?: Map<number, number>,
 ): Promise<Map<number, number>> {
   if (targetRatings.size === 0 || candidateIds.length === 0) {
     return new Map();
@@ -162,8 +187,23 @@ export async function getCFScores(
 
   for (const [, ratings] of userMaps) {
     const sim = cosineSim(targetRatings, ratings);
-    if (sim >= minCfSimilarity) {
-      neighbours.push({ sim, ratings });
+
+    // Compute Dislike Alignment if we have the data
+    let dislikeAlignment = 0;
+    if (targetDislikes) {
+      dislikeAlignment = computeDislikeAlignment(targetDislikes, ratings);
+    }
+
+    // Combine cosine similarity with dislike alignment.
+    // Dislike alignment is roughly -N to +N. We scale it to [-0.5, 0.5].
+    const alignmentModifier = Math.max(
+      -0.5,
+      Math.min(0.5, dislikeAlignment * 0.2),
+    );
+    const finalSim = Math.max(0, Math.min(1, sim + alignmentModifier));
+
+    if (finalSim >= minCfSimilarity) {
+      neighbours.push({ sim: finalSim, ratings });
     }
   }
 
