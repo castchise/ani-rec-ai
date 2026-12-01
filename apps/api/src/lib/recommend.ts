@@ -514,16 +514,22 @@ export async function getRecommendations(
   // Build a map of disliked anime (score <= 4) for Dislike-Aware CF
   const targetDislikes = new Map<number, number>();
   for (const r of listRows) {
-    if ((r.score ?? 0) <= 4) {
+    if ((r.score ?? 0) > 0 && (r.score ?? 0) <= 4) {
       targetDislikes.set(r.animeId, (r.score ?? 0) / 10);
     }
   }
 
-  const cfResult = await getCFScores(user.id, userRatings, candidateIds, {
-    cfNeighbours: cfg.cfNeighbours,
-    minCfOverlap: cfg.minCfOverlap,
-    minCfSimilarity: cfg.minCfSimilarity,
-  }, targetDislikes);
+  const cfResult = await getCFScores(
+    user.id,
+    userRatings,
+    candidateIds,
+    {
+      cfNeighbours: cfg.cfNeighbours,
+      minCfOverlap: cfg.minCfOverlap,
+      minCfSimilarity: cfg.minCfSimilarity,
+    },
+    targetDislikes,
+  );
   const cfScores = cfResult.scores;
   const cfNeighboursFound = cfScores.size > 0;
 
@@ -546,7 +552,10 @@ export async function getRecommendations(
 
     // Multiplicative repulsion: scale the score down based on similarity to dislikes.
     // If repulsionSim is 0.8 and weight is 1.0, the score becomes 20% of its original value.
-    const repulsionFactor = Math.max(0, 1 - cfg.negativeEmbeddingWeight * repulsionSim);
+    const repulsionFactor = Math.max(
+      0,
+      1 - cfg.negativeEmbeddingWeight * repulsionSim,
+    );
     const embScore = rawEmbScore * repulsionFactor;
 
     const cfScore = cfScores.get(r.id) ?? 0;
@@ -676,7 +685,8 @@ export async function getAnimeRequirements(
 
   // Disliked anime for repulsion vector
   const dislikedRows = listRows.filter(
-    (r) => r.status === "dropped" || ((r.score ?? 0) <= 4 && (r.score ?? 0) > 0),
+    (r) =>
+      r.status === "dropped" || ((r.score ?? 0) <= 4 && (r.score ?? 0) > 0),
   );
 
   // Target dislikes for CF dislike alignment
@@ -793,10 +803,9 @@ export async function getAnimeRequirements(
 
   const candidateEmbedding = parseEmbedding(candidate.embedding);
   if (!candidateEmbedding) {
-    throw Object.assign(
-      new Error(`Anime ${animeId} has no embedding`),
-      { status: 400 },
-    );
+    throw Object.assign(new Error(`Anime ${animeId} has no embedding`), {
+      status: 400,
+    });
   }
 
   // ---------------------------------------------------------------------------
@@ -814,7 +823,10 @@ export async function getAnimeRequirements(
 
   if (negativeVector) {
     repulsionSim = Math.max(0, dotProduct(negativeVector, candidateEmbedding));
-    repulsionFactor = Math.max(0, 1 - cfg.negativeEmbeddingWeight * repulsionSim);
+    repulsionFactor = Math.max(
+      0,
+      1 - cfg.negativeEmbeddingWeight * repulsionSim,
+    );
     finalEmbScore = rawEmbScore * repulsionFactor;
   } else {
     finalEmbScore = rawEmbScore;
@@ -879,9 +891,10 @@ export async function getAnimeRequirements(
       signal: "rank",
       issue: `Score gap: ${Math.round(gap * 1000) / 1000} below top-${queryLimit} cutoff`,
       detail: `Current score: ${Math.round(finalScore * 1000) / 1000}. Top-${queryLimit} cutoff is approximately ${Math.round(top20Cutoff * 1000) / 1000}.`,
-      suggestedFix: gap > 0.2
-        ? "Significant gap — need to improve multiple signals."
-        : "Small gap — a few more ratings could push it in.",
+      suggestedFix:
+        gap > 0.2
+          ? "Significant gap — need to improve multiple signals."
+          : "Small gap — a few more ratings could push it in.",
     });
 
     // Embedding factor
@@ -891,19 +904,22 @@ export async function getAnimeRequirements(
         signal: "embedding",
         issue: `Low taste vector similarity (${similarity})`,
         detail: `Your taste vector is weighted toward your top-rated anime. This title scores ${similarity} against that profile.`,
-        suggestedFix: "Rate more anime similar to this one highly to shift your taste vector toward its genre/direction.",
+        suggestedFix:
+          "Rate more anime similar to this one highly to shift your taste vector toward its genre/direction.",
       });
     }
 
     // Repulsion factor
     if (negativeVector && repulsionSim > 0.1) {
-      const penalty = Math.round(cfg.negativeEmbeddingWeight * repulsionSim * 1000) / 1000;
+      const penalty =
+        Math.round(cfg.negativeEmbeddingWeight * repulsionSim * 1000) / 1000;
       if (penalty > 0.05) {
         blockingFactors.push({
           signal: "repulsion",
           issue: `Repulsion penalty: -${penalty}`,
           detail: `This anime's embedding is ${Math.round(repulsionSim * 100)}% similar to your disliked anime. The repulsion signal is reducing your score by ~${Math.round(repulsionFactor * 100)}%.`,
-          suggestedFix: "Embedding model limitation — no easy fix unless you re-rate the conflicting anime.",
+          suggestedFix:
+            "Embedding model limitation — no easy fix unless you re-rate the conflicting anime.",
         });
       }
     }
@@ -914,7 +930,8 @@ export async function getAnimeRequirements(
         signal: "cf",
         issue: "No CF neighbours rated this anime",
         detail: `${cfNeighbourCount} similar users rated this title, but none were similar enough to your taste to contribute a score. CF signal is unavailable.`,
-        suggestedFix: "Rate more anime to attract more similar neighbours, or lower minCfSimilarity.",
+        suggestedFix:
+          "Rate more anime to attract more similar neighbours, or lower minCfSimilarity.",
       });
     } else if (cfNeighbourCount === 0) {
       blockingFactors.push({
@@ -927,7 +944,12 @@ export async function getAnimeRequirements(
 
     // Sort by impact
     blockingFactors.sort((a, b) => {
-      const impactOrder: Record<string, number> = { rank: 0, repulsion: 1, embedding: 2, cf: 3 };
+      const impactOrder: Record<string, number> = {
+        rank: 0,
+        repulsion: 1,
+        embedding: 2,
+        cf: 3,
+      };
       return (impactOrder[a.signal] ?? 99) - (impactOrder[b.signal] ?? 99);
     });
   }
@@ -961,7 +983,9 @@ export async function getAnimeRequirements(
       repulsion: Math.round(repulsionSim * 1000) / 1000,
       cf: Math.round(cfScore * 1000) / 1000,
       final: Math.round(finalScore * 1000) / 1000,
-      repulsionPenalty: negativeVector ? Math.round(cfg.negativeEmbeddingWeight * repulsionSim * 1000) / 1000 : 0,
+      repulsionPenalty: negativeVector
+        ? Math.round(cfg.negativeEmbeddingWeight * repulsionSim * 1000) / 1000
+        : 0,
     },
     blockingFactors,
     positiveSeeds,

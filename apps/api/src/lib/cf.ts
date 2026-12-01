@@ -61,7 +61,10 @@ function cosineSim(a: Map<number, number>, b: Map<number, number>): number {
   }
 
   let magB = 0;
-  for (const sb of b.values()) magB += sb * sb;
+  for (const [id] of a) {
+    const sb = b.get(id);
+    if (sb !== undefined) magB += sb * sb;
+  }
 
   const denom = Math.sqrt(magA) * Math.sqrt(magB);
   return denom > 0 ? dot / denom : 0;
@@ -157,7 +160,8 @@ export async function getCFScores(
   `);
 
   const candidateUserIds = candidateResult.map((r) => r.userId);
-  if (candidateUserIds.length === 0) return { scores: new Map(), neighbourCount: new Map() };
+  if (candidateUserIds.length === 0)
+    return { scores: new Map(), neighbourCount: new Map() };
 
   // -------------------------------------------------------------------------
   // Step 2: Load ratings for candidate users.
