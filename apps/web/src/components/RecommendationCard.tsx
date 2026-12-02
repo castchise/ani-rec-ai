@@ -2,6 +2,11 @@ import { RecommendationEntry } from "@ani-rec-ai/types";
 import Image from "next/image";
 import Link from "next/link";
 import React from "react";
+import { Nunito } from "next/font/google";
+
+const nunito = Nunito({
+  subsets: ["latin"],
+});
 
 export default function RecommendationCard({
   imageUrl,
@@ -17,83 +22,82 @@ export default function RecommendationCard({
   explain,
 }: RecommendationEntry) {
   return (
-    <div className="max-w-150 bg-white  rounded overflow-hidden shadow border border-slate-100">
-      <div className="flex h-75">
+    <div className={nunito.className}>
+      <button
+        type="button"
+        onClick={() => alert("hello wlrd")}
+        className="cursor-pointer flex py-2 pr-4 group relative z-1 w-lg bg-white rounded-t  border border-slate-200"
+      >
         {imageUrl && (
-          <div className="w-50">
+          <div className="shrink-0 h-50 w-35 overflow-hidden rounded shadow-xl border border-slate-200 scale-90 -translate-x-5 transition-all group-hover:scale-105 group-hover:-translate-x-7 group-hover:-translate-y-5">
             <Image
               src={imageUrl}
               alt={titleEnglish || title}
-              width={250}
-              height={250}
+              width={200}
+              height={350}
               className="w-full h-full"
             />
           </div>
         )}
 
-        <div className="px-3 py-4 w-100 flex flex-col items-start">
-          <div className="w-full h-full flex gap-x-5 items-start justify-between">
-            <div className="h-full flex flex-col items-start text-left">
-              <h2 className="font-semibold text-2xl">{title}</h2>
-              <h3 className="text-black/50 text-sm">{titleEnglish}</h3>
-
-              <div className="flex flex-wrap gap-x-2">
-                {genres.map((genre, id) => (
-                  <p
-                    key={id}
-                    className="p-1 mt-3 font-semibold text-xs bg-slate-200 rounded"
-                  >
-                    {genre}
-                  </p>
-                ))}
-              </div>
-
-              <p className="mt-3 line-clamp-4 text-left">{synopsis}</p>
-
-              <Link
-                href={`https://myanimelist.net/anime/${animeId}`}
-                target="_blank"
-                className="mt-auto underline text-blue-700"
-              >
-                Continue on MAL
-              </Link>
-            </div>
-
-            <div>
-              <div className="bg-slate-200 p-4 rounded-sm">
-                <h3 className="font-bold text-4xl">{averageScore}</h3>
-                <h3 className="text-black/50 text-xs">#{popularity} popular</h3>
-              </div>
-              <p className="p-1 mt-3 font-semibold text-xs bg-slate-200 rounded">
-                {status}
-              </p>
-              <p className="mt-0.5 text-xs">Episodes: {episodeCount}</p>
-            </div>
-          </div>
+        <div
+          className="absolute -z-1 left-0 top-0 w-full h-full bg-no-repeat bg-cover bg-position-[center_top_25%] grayscale contrast-40 opacity-25 transition-all group-hover:grayscale-0 group-hover:opacity-50"
+          style={{ backgroundImage: `url(${imageUrl})` }}
+        >
+          <div className="w-full h-full bg-linear-to-br from-white from-25% to-transparent" />
         </div>
-      </div>
 
-      <div className="h-0.5 w-full bg-slate-100" />
+        <div className="-ml-4 grow">
+          <div className="mt-2 text-left flex flex-col items-start">
+            <h1 className="font-bold text-slate-800 text-xl">{title}</h1>
+            <h2 className="text-slate-500 text-sm">{titleEnglish}</h2>
+          </div>
 
-      {explain && explain.positiveSeeds.length > 0 && (
-        <div className="w-full py-1 px-2">
-          <p className="text-sm text-left text-slate-700">
-            You've got this recommendation because you've liked:
-          </p>
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1">
-            {explain.positiveSeeds.map(({ animeId, title, influence }) => (
-              <Link
-                key={animeId}
-                href={`https://myanimelist.net/anime/${animeId}`}
-                target="_blank"
-                className="text-xs text-green-700 hover:text-green-800 hover:underline truncate max-w-40"
+          <div className="mt-2 flex flex-wrap items-start gap-1.5">
+            {genres.map((genre, id) => (
+              <p
+                key={id}
+                className="py-1 px-2 font-semibold text-xs bg-white rounded-full text-slate-800"
               >
-                {title} <span className="text-slate-400">({influence})</span>
-              </Link>
+                {genre}
+              </p>
             ))}
           </div>
+
+          <p className="mt-2 text-left text-sm text-slate-800 line-clamp-4">
+            {synopsis}
+          </p>
         </div>
-      )}
+      </button>
+
+      <div className="py-1 px-2 h-10 w-full border rounded-b border-slate-200 bg-gray-100 flex items-center gap-2 text-sm text-slate-500">
+        <p>{averageScore} Avg. Score</p>
+        <p>⸱</p>
+        <p>#{popularity} Popular</p>
+        <p>⸱</p>
+        <p>{status}</p>
+        <p>⸱</p>
+        <p>{episodeCount} Episodes</p>
+
+        <Link
+          href={`https://myanimelist.net/anime/${animeId}`}
+          target="_blank"
+          className="block ml-auto grayscale hover:grayscale-0"
+        >
+          <div className="h-7 w-7 bg-[#2e51a2] p-1 rounded text-white">
+            <svg
+              fill="#000000"
+              role="img"
+              viewBox="0 0 24 24"
+              xmlns="http://www.w3.org/2000/svg"
+              style={{ fill: "currentColor" }}
+            >
+              <title>MyAnimeList</title>
+              <path d="M14.921 6.479c-.82 0-3.683 0-4.947 3.156-.662 1.652-.986 4.812.876 7.886l1.934-1.41s-.767-1.095-1.083-3.191h2.897l.022 3.19h2.604V8.835h-2.581v2.043l-2.46-.023s.413-2.408 2.877-2.336h2.454l-.572-2.04ZM0 6.528v9.624h2.348v-5.84l2.031 2.664 2.047-2.652v5.828h2.336V6.528H6.437L4.368 9.474 2.31 6.528Zm18.447.022v9.583h5.022L24 14.09h-3.232V6.55Z" />
+            </svg>
+          </div>
+        </Link>
+      </div>
     </div>
   );
 }

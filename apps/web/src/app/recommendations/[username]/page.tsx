@@ -121,7 +121,7 @@ export default function RecommendationsPage({ params }: Props) {
             </select>
           </div>
 
-          <div className="mt-5 flex flex-wrap gap-5">
+          <div className="mt-5 flex justify-center flex-wrap gap-10">
             {animeRecommendations.map((animeRecommendation) => (
               <RecommendationCard
                 key={animeRecommendation.animeId}
