@@ -1,9 +1,12 @@
+"use client";
+
 import { RecommendationEntry } from "@ani-rec-ai/types";
 import Image from "next/image";
 import Link from "next/link";
-import React, { useState } from "react";
 import { Nunito } from "next/font/google";
-import RecommendationDetailedView from "./RecommendationDetailedView";
+import { ViewTransition, useState, startTransition, Activity } from "react";
+import { cn } from "@/lib/utils";
+import { RecommendationModal } from "./RecommendationModal";
 
 const nunito = Nunito({
   subsets: ["latin"],
@@ -26,25 +29,63 @@ export default function RecommendationCard(props: RecommendationEntry) {
 
   const [isDetailedViewOpen, setIsDetailedViewOpen] = useState(false);
 
+  const handleOpenModal = () => {
+    startTransition(() => {
+      setIsDetailedViewOpen(true);
+    });
+  };
+
+  const handleCloseModal = () => {
+    startTransition(() => {
+      setIsDetailedViewOpen(false);
+    });
+  };
+
   return (
     <>
       <div className={nunito.className}>
         <button
           type="button"
-          onClick={() => setIsDetailedViewOpen(true)}
+          onClick={handleOpenModal}
           className="cursor-pointer flex py-2 pr-4 group relative z-1 w-lg bg-white rounded-t  border border-slate-200"
         >
-          {imageUrl && (
-            <div className="shrink-0 h-50 w-35 overflow-hidden rounded shadow-xl border border-slate-200 scale-90 -translate-x-5 transition-all group-hover:scale-105 group-hover:-translate-x-7 group-hover:-translate-y-5">
-              <Image
-                src={imageUrl}
-                alt={titleEnglish || title}
-                width={200}
-                height={350}
-                className="w-full h-full"
-              />
-            </div>
-          )}
+          <div className="relative shrink-0 h-50 w-35 -ml-5">
+            <Activity mode={isDetailedViewOpen ? "hidden" : "visible"}>
+              <ViewTransition
+                name={`recommendation-${animeId}`}
+                default="morph"
+              >
+                {imageUrl && (
+                  <div className="shrink-0 h-45 w-30 overflow-hidden rounded shadow-xl border border-slate-200 transition-all group-hover:scale-110 group-hover:-translate-x-2 group-hover:-translate-y-5">
+                    <Image
+                      src={imageUrl}
+                      alt={titleEnglish || title}
+                      width={200}
+                      height={350}
+                      className="w-full h-full"
+                    />
+                  </div>
+                )}
+              </ViewTransition>
+            </Activity>
+            {imageUrl && (
+              <div
+                className={cn(
+                  "absolute top-0 left-0 shrink-0 h-45 w-30 overflow-hidden rounded shadow-xl border border-slate-200 transition-all group-hover:scale-110 group-hover:-translate-x-2 group-hover:-translate-y-5",
+                  isDetailedViewOpen &&
+                    "scale-110 -translate-x-2 -translate-y-5",
+                )}
+              >
+                <Image
+                  src={imageUrl}
+                  alt={titleEnglish || title}
+                  width={200}
+                  height={350}
+                  className="w-full h-full"
+                />
+              </div>
+            )}
+          </div>
 
           <div
             className="absolute -z-1 left-0 top-0 w-full h-full bg-no-repeat bg-size-[100%] bg-position-[center_top_25%] grayscale contrast-40 opacity-25 transition-all group-hover:grayscale-0 group-hover:opacity-50 group-hover:bg-size-[105%] ease-linear duration-250"
@@ -53,7 +94,7 @@ export default function RecommendationCard(props: RecommendationEntry) {
             <div className="w-full h-full bg-linear-to-br from-white from-25% to-transparent" />
           </div>
 
-          <div className="-ml-4 grow">
+          <div className="-ml-2 grow">
             <div className="mt-2 text-left flex flex-col items-start">
               <h1 className="font-bold text-slate-800 text-xl">{title}</h1>
               <h2 className="text-slate-500 text-sm">{titleEnglish}</h2>
@@ -106,9 +147,9 @@ export default function RecommendationCard(props: RecommendationEntry) {
         </div>
       </div>
 
-      <RecommendationDetailedView
+      <RecommendationModal
         isOpen={isDetailedViewOpen}
-        setIsOpen={setIsDetailedViewOpen}
+        onClose={handleCloseModal}
         recommendation={props}
       />
     </>
