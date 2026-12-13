@@ -1,1 +1,55 @@
 @import "tailwindcss";
+@plugin "tw-easing-gradients";
+
+::view-transition-group(.morph) {
+  animation-duration: 300ms;
+}
+
+::view-transition-old(.slide-in) {
+  animation-name: slideOutBottom;
+  animation-duration: 500ms;
+  animation-timing-function: ease-in-out;
+}
+
+::view-transition-new(.slide-in) {
+  animation-name: slideInTop;
+  animation-duration: 500ms;
+  animation-timing-function: ease-in-out;
+}
+
+::view-transition-old(.slide-out) {
+  animation-name: slideOutBottom;
+  animation-duration: 500ms;
+  animation-timing-function: ease-in-out;
+}
+
+::view-transition-new(.slide-out) {
+  animation-name: slideInTop;
+  animation-duration: 500ms;
+  animation-timing-function: ease-in-out;
+}
+
+.slide-appear,
+.slide-enter {
+  opacity: 0;
+  transform: translateY(10%);
+}
+.slide-appear-active,
+.slide-enter-active {
+  opacity: 1;
+  transform: translateY(0);
+  transition:
+    opacity 300ms,
+    transform 300ms;
+}
+.slide-exit {
+  opacity: 1;
+  transform: translateY(0);
+}
+.slide-exit-active {
+  opacity: 0;
+  transform: translateY(-10%);
+  transition:
+    opacity 300ms,
+    transform 300ms;
+}
