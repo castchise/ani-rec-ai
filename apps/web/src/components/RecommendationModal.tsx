@@ -73,11 +73,13 @@ export function RecommendationModal({
 
   useEffect(() => {
     if (isOpen) {
-      document.body.style.overflowY = "hidden";
+      document.documentElement.style.scrollbarGutter = "stable";
+      document.documentElement.style.overflowY = "hidden";
     }
 
     return () => {
-      document.body.style.overflowY = "auto";
+      document.documentElement.style.scrollbarGutter = "stable";
+      document.documentElement.style.overflowY = "auto";
     };
   }, [isOpen]);
 
