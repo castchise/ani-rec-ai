@@ -6,7 +6,7 @@ import { useState, startTransition } from "react";
 import CardPoster from "./CardPoster";
 import CardBody from "./CardBody";
 import CardFooter from "./CardFooter";
-import { RecommendationModal } from "@/components/RecommendationModal";
+import { RecommendationDetails } from "@/components/recommendation";
 
 const nunito = Nunito({
   subsets: ["latin"],
@@ -79,7 +79,7 @@ export default function RecommendationCard(props: RecommendationEntry) {
         />
       </div>
 
-      <RecommendationModal
+      <RecommendationDetails
         isOpen={isDetailedViewOpen}
         onClose={handleCloseModal}
         recommendation={props}
