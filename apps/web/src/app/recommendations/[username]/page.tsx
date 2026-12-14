@@ -1,6 +1,6 @@
 "use client";
 
-import RecommendationCard from "@/components/RecommendationCard";
+import { RecommendationCard } from "@/components/recommendation";
 import { RecommendationEntry } from "@ani-rec-ai/types";
 import { use, useEffect, useState } from "react";
 

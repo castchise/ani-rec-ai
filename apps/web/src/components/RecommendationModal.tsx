@@ -1,18 +1,11 @@
-import {
-  startTransition,
-  ViewTransition,
-  useState,
-  useEffect,
-  useLayoutEffect,
-  Activity,
-  useRef,
-} from "react";
+import { ViewTransition, useState, useEffect, useRef } from "react";
 import Image from "next/image";
 import { RecommendationEntry } from "@ani-rec-ai/types";
 import { cn } from "@/lib/utils";
 import { CSSTransition } from "react-transition-group";
 import { Nunito } from "next/font/google";
 import Link from "next/link";
+import { Chip } from "./common";
 
 const nunito = Nunito({
   subsets: ["latin"],
@@ -177,12 +170,7 @@ export function RecommendationModal({
 
                 <div className="flex flex-wrap items-start gap-1.5">
                   {genres.map((genre, id) => (
-                    <p
-                      key={id}
-                      className="py-1 px-2 font-semibold text-xs bg-white rounded-full text-slate-800 border border-slate-200"
-                    >
-                      {genre}
-                    </p>
+                    <Chip key={id} value={genre} />
                   ))}
                 </div>
 
